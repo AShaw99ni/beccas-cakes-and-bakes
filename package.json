@@ -1,9 +1,16 @@
 {
     "name": "beccas-cakes-and-bakes",
     "version": "1.0.0",
+    "private": true,
+    "engines": {
+        "node": ">=22.12"
+    },
+    "scripts": {
+        "test": "node --test tests/"
+    },
     "dependencies": {
-        "stripe": "^14.0.0",
+        "@netlify/blobs": "^11.1.15",
         "nodemailer": "^6.9.0",
-        "@netlify/blobs": "^8.0.0"
+        "stripe": "^14.0.0"
     }
 }

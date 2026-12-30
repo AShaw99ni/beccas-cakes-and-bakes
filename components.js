@@ -653,25 +653,14 @@ function highlightAllergens(ingredients, allergens) {
     window.closeCart = closeCart;
 
     /* ── Saturday collection date picker ─────────────────────────────────── */
+    // Dates of market stalls, from the content API (normalised events)
     function fetchMarketDates() {
-        var url = SITE_CONFIG.EVENTS_CSV_URL;
-        if (!url) return Promise.resolve(new Set());
-        return fetch(url)
-            .then(function (res) { return res.ok ? res.text() : ''; })
-            .then(function (text) {
+        return fetch('/api/content/events')
+            .then(function (res) { return res.ok ? res.json() : { data: [] }; })
+            .then(function (body) {
                 var stallDates = new Set();
-                if (!text) return stallDates;
-                var lines = text.trim().split('\n');
-                if (lines.length < 2) return stallDates;
-                var headers = lines[0].split(',').map(function (h) { return h.trim().toLowerCase().replace(/^"|"$/g, ''); });
-                var dateIdx = headers.indexOf('date');
-                var typeIdx = headers.indexOf('type');
-                if (dateIdx < 0 || typeIdx < 0) return stallDates;
-                lines.slice(1).forEach(function (line) {
-                    var cols = line.split(',').map(function (c) { return c.trim().replace(/^"|"$/g, ''); });
-                    if ((cols[typeIdx] || '').toLowerCase() === 'stall') {
-                        stallDates.add(cols[dateIdx]);
-                    }
+                (body.data || []).forEach(function (ev) {
+                    if (ev.type === 'stall') stallDates.add(ev.date);
                 });
                 return stallDates;
             })
@@ -718,43 +707,18 @@ function highlightAllergens(ingredients, allergens) {
     window.populateSaturdayDates = populateSaturdayDates;
 
     /* ── Authoritative price fetch ────────────────────────────────────────── */
-    var PRICE_SHEET_CSV_URL = SITE_CONFIG.PRODUCTS_CSV_URL;
-
+    // Product name → price in pounds, from the content API (normalised products)
     var _priceMapCache = null;
-
-    function parseCSVRowSimple(line) {
-        var result = [], cur = '', inQuotes = false;
-        for (var i = 0; i < line.length; i++) {
-            var ch = line[i];
-            if (ch === '"') {
-                if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-                else inQuotes = !inQuotes;
-            } else if (ch === ',' && !inQuotes) {
-                result.push(cur); cur = '';
-            } else { cur += ch; }
-        }
-        result.push(cur);
-        return result;
-    }
 
     function fetchPriceMap() {
         if (_priceMapCache) return Promise.resolve(_priceMapCache);
-        return fetch(PRICE_SHEET_CSV_URL)
-            .then(function (res) { if (!res.ok) throw new Error('fetch failed'); return res.text(); })
-            .then(function (text) {
-                var lines = text.trim().split('\n');
-                if (lines.length < 2) throw new Error('empty sheet');
-                var headers = parseCSVRowSimple(lines[0]).map(function (h) { return h.trim(); });
-                var nameIdx = headers.indexOf('name');
-                var priceIdx = headers.indexOf('price');
-                if (nameIdx === -1 || priceIdx === -1) throw new Error('missing columns');
+        return fetch('/api/content/products')
+            .then(function (res) { if (!res.ok) throw new Error('fetch failed'); return res.json(); })
+            .then(function (body) {
                 var map = {};
-                for (var i = 1; i < lines.length; i++) {
-                    var vals = parseCSVRowSimple(lines[i]);
-                    var n = (vals[nameIdx] || '').trim();
-                    var p = parseFloat((vals[priceIdx] || '').trim());
-                    if (n && !isNaN(p)) map[n] = p;
-                }
+                (body.data || []).forEach(function (p) {
+                    if (p.name && p.pricePence !== null) map[p.name] = p.pricePence / 100;
+                });
                 _priceMapCache = map;
                 return map;
             });

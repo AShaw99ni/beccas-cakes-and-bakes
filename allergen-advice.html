@@ -109,42 +109,10 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <script src="./site-config.js"></script>
+    <script src="./content-client.js"></script>
     <script src="./components.js"></script>
 
     <script>
-        const SHEET_CSV_URL = SITE_CONFIG.PRODUCTS_CSV_URL;
-
-        /* ── CSV parser (handles quoted fields containing commas) ─────────── */
-        function parseCSV(text) {
-            const lines = text.trim().split('\n');
-            if (lines.length < 2) return [];
-            const headers = parseCSVRow(lines[0]);
-            return lines.slice(1).map(function (line) {
-                const vals = parseCSVRow(line);
-                const obj = {};
-                headers.forEach(function (h, i) { obj[h.trim()] = (vals[i] || '').trim(); });
-                return obj;
-            }).filter(function (r) { return r.name; });
-        }
-
-        function parseCSVRow(line) {
-            const result = [];
-            let cur = '', inQuotes = false;
-            for (let i = 0; i < line.length; i++) {
-                const ch = line[i];
-                if (ch === '"') {
-                    if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-                    else inQuotes = !inQuotes;
-                } else if (ch === ',' && !inQuotes) {
-                    result.push(cur); cur = '';
-                } else {
-                    cur += ch;
-                }
-            }
-            result.push(cur);
-            return result;
-        }
-
         /* ── Convert raw CSV row → product object ─────────────────────────── */
         function rowToProduct(row) {
             return {
@@ -337,10 +305,9 @@
 
         /* ── Fetch and render ─────────────────────────────────────────────── */
         showSpinner();
-        fetch(SHEET_CSV_URL)
-            .then(res => { if (!res.ok) throw new Error('Network error'); return res.text(); })
-            .then(text => {
-                allProducts = parseCSV(text).map(rowToProduct).filter(p => !isHidden(p));
+        BeccaContent.legacyRows('products')
+            .then(rows => {
+                allProducts = rows.filter(r => r.name).map(rowToProduct).filter(p => !isHidden(p));
                 buildCategoryTabs(allProducts);
                 applyFilters();
             })

@@ -98,11 +98,10 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <script src="./site-config.js"></script>
+    <script src="./content-client.js"></script>
     <script src="./components.js"></script>
 
     <script>
-        const SHEET_CSV_URL = SITE_CONFIG.EVENTS_CSV_URL;
-
         /* ── Helpers ──────────────────────────────────────────────────────── */
         const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -112,29 +111,6 @@
         function parseDate(str) {
             const [y, m, d] = str.trim().split('-').map(Number);
             return new Date(y, m - 1, d);
-        }
-
-        /* ── Parse raw CSV text → array of event objects ─────────────────── */
-        function parseCSV(text) {
-            const lines = text.trim().split('\n');
-            // First row is headers — normalise them to lowercase trimmed keys
-            const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
-            return lines.slice(1).map(line => {
-                // Handle quoted fields that may contain commas
-                const cols = [];
-                let cur = '', inQuote = false;
-                for (const ch of line) {
-                    if (ch === '"') { inQuote = !inQuote; }
-                    else if (ch === ',' && !inQuote) { cols.push(cur.trim()); cur = ''; }
-                    else { cur += ch; }
-                }
-                cols.push(cur.trim());
-
-                // Map to object using header names
-                const obj = {};
-                headers.forEach((h, i) => { obj[h] = (cols[i] || '').replace(/^"|"$/g, '').trim(); });
-                return obj;
-            }).filter(ev => ev.date && ev.type && ev.title); // skip empty/malformed rows
         }
 
         /* ── Build a single event card ────────────────────────────────────── */
@@ -256,14 +232,11 @@
             document.getElementById('eventsError').style.display = 'block';
         }
 
-        /* ── Fetch CSV from Google Sheet ──────────────────────────────────── */
+        /* ── Fetch events (via /api/content) ─────────────────────────────── */
         showSpinner();
-        fetch(SHEET_CSV_URL + '&t=' + Date.now()).then(res => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.text();
-        })
-            .then(csv => {
-                allEvents = parseCSV(csv);
+        BeccaContent.legacyRows('events')
+            .then(rows => {
+                allEvents = rows.filter(ev => ev.date && ev.type && ev.title); // skip empty/malformed rows
                 hideSpinner();
                 render('all');
             })

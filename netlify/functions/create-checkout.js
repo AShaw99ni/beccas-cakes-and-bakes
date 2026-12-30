@@ -1,91 +1,8 @@
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { getStore } = require('@netlify/blobs');
 
-const SHEET_CSV_URL = process.env.PRODUCTS_CSV_URL;
-
-/* ── CSV helpers ──────────────────────────────────────────────────────────── */
-function parseCSVRow(line) {
-    const result = [];
-    let cur = '', inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-            if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-            else inQuotes = !inQuotes;
-        } else if (ch === ',' && !inQuotes) {
-            result.push(cur); cur = '';
-        } else { cur += ch; }
-    }
-    result.push(cur);
-    return result;
-}
-
-/* ── Timezone helper ──────────────────────────────────────────────────────── */
-function parseUkLocal(isoLocal) {
-    const m = isoLocal.replace(' ', 'T').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
-    if (!m) throw new Error('Invalid datetime format: ' + isoLocal);
-    const [, yr, mo, dy, hr, mn, sc] = m.map(Number);
-    const approxUtc = new Date(Date.UTC(yr, mo - 1, dy, hr, mn, sc));
-    const parts = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Europe/London',
-        timeZoneName: 'shortOffset',
-    }).formatToParts(approxUtc);
-    const tzName = (parts.find(p => p.type === 'timeZoneName') || {}).value || 'GMT';
-    const match = tzName.match(/GMT([+-]\d+)?/);
-    const offsetHours = match && match[1] ? parseInt(match[1], 10) : 0;
-    return new Date(approxUtc.getTime() - offsetHours * 3600000);
-}
-
-/* ── Sheet fetcher — prices + max_qty in one request ─────────────────────── */
-async function fetchProductData() {
-    const res = await fetch(SHEET_CSV_URL);
-    if (!res.ok) throw new Error('Failed to fetch product sheet');
-
-    const text = await res.text();
-    const lines = text.trim().split('\n');
-    if (lines.length < 2) throw new Error('Empty product sheet');
-
-    const headers = parseCSVRow(lines[0]).map(h => h.trim());
-    const nameIdx = headers.indexOf('name');
-    const priceIdx = headers.indexOf('price');
-    const maxQtyIdx = headers.indexOf('max_qty');
-
-    if (nameIdx === -1 || priceIdx === -1) {
-        throw new Error('CSV is missing a "name" or "price" column');
-    }
-
-    const priceMap = {};
-    const maxQtyMap = {};
-    for (let i = 1; i < lines.length; i++) {
-        const vals = parseCSVRow(lines[i]);
-        const name = (vals[nameIdx] || '').trim();
-        const price = parseFloat((vals[priceIdx] || '').trim());
-        if (name && !isNaN(price)) {
-            priceMap[name] = Math.round(price * 100);
-        }
-        if (name && maxQtyIdx !== -1) {
-            const raw = (vals[maxQtyIdx] || '').trim();
-            maxQtyMap[name] = raw === '' ? null : parseInt(raw, 10);
-        }
-    }
-    return { priceMap, maxQtyMap };
-}
-
-/* ── Config fetcher ───────────────────────────────────────────────────────── */
-async function fetchConfig() {
-    const configUrl = process.env.CONFIG_CSV_URL;
-    if (!configUrl) throw new Error('CONFIG_CSV_URL env var is not set');
-    const res = await fetch(configUrl);
-    if (!res.ok) throw new Error('Failed to fetch order-window config sheet');
-    const text = await res.text();
-    const lines = text.trim().split('\n');
-    if (lines.length < 2) throw new Error('order-window config sheet is empty');
-    const headers = parseCSVRow(lines[0]).map(h => h.trim());
-    const vals = parseCSVRow(lines[1]);
-    const obj = {};
-    headers.forEach((h, i) => { obj[h] = (vals[i] || '').trim(); });
-    return obj;
-}
+const { getContent, getProductMaps } = require('../lib/content');
+const { parseUkLocal } = require('../lib/uk-time');
 
 /* ── Handler ──────────────────────────────────────────────────────────────── */
 exports.handler = async function (event) {
@@ -109,15 +26,16 @@ exports.handler = async function (event) {
     // ── Server-side order window check ────────────────────────────────────────
     let config;
     try {
-        config = await fetchConfig();
+        config = await getContent('orderWindow');
+        if (!config.openFrom || !config.closingAt) throw new Error('order window is missing open/close values');
     } catch (err) {
         console.error('Config fetch error:', err);
         return { statusCode: 503, body: JSON.stringify({ error: 'Could not verify order window. Please try again.' }) };
     }
 
     const now = Date.now();
-    const openMs = parseUkLocal(config.open_from).getTime();
-    const closeMs = parseUkLocal(config.closing_at).getTime();
+    const openMs = parseUkLocal(config.openFrom).getTime();
+    const closeMs = parseUkLocal(config.closingAt).getTime();
     const windowOpen = now >= openMs && now <= closeMs;
 
     if (!windowOpen) {
@@ -127,7 +45,7 @@ exports.handler = async function (event) {
     // ── Fetch authoritative prices + max_qty server-side ─────────────────────
     let priceMap, maxQtyMap;
     try {
-        ({ priceMap, maxQtyMap } = await fetchProductData());
+        ({ priceMap, maxQtyMap } = await getProductMaps());
     } catch (err) {
         console.error('Product data fetch error:', err);
         return { statusCode: 503, body: JSON.stringify({ error: 'Could not verify product prices. Please try again.' }) };

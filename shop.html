@@ -112,11 +112,11 @@
     <!-- ── Scripts ── -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>
     <script src="./site-config.js"></script>
+    <script src="./content-client.js"></script>
     <script src="./components.js"></script>
 
     <script>
         /* ── CONFIG ── */
-        const SHEET_CSV_URL = SITE_CONFIG.PRODUCTS_CSV_URL;
 
         /* ── Shop status (order window + sold counts) ── */
         var shopStatus = null;
@@ -275,35 +275,6 @@
         // Poll every 60 seconds after initial load (initial fetch is part of Promise.all below)
         setInterval(fetchShopStatus, 60000);
 
-
-        /* ── CSV parser ── */
-        function parseCSV(text) {
-            const lines = text.trim().split('\n');
-            if (lines.length < 2) return [];
-            const headers = parseCSVRow(lines[0]);
-            return lines.slice(1).map(function (line) {
-                const vals = parseCSVRow(line);
-                const obj = {};
-                headers.forEach(function (h, i) { obj[h.trim()] = (vals[i] || '').trim(); });
-                return obj;
-            }).filter(function (r) { return r.name; });
-        }
-
-        function parseCSVRow(line) {
-            const result = [];
-            let cur = '', inQuotes = false;
-            for (let i = 0; i < line.length; i++) {
-                const ch = line[i];
-                if (ch === '"') {
-                    if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-                    else inQuotes = !inQuotes;
-                } else if (ch === ',' && !inQuotes) {
-                    result.push(cur); cur = '';
-                } else { cur += ch; }
-            }
-            result.push(cur);
-            return result;
-        }
 
         /* ── State ── */
         var shopModalProduct = null;
@@ -697,20 +668,18 @@
         }
 
         /* ── Fetch products + status in parallel, render only when both are ready ── */
-        var csvPromise = fetch(SHEET_CSV_URL)
-            .then(function (res) { if (!res.ok) throw new Error(); return res.text(); });
+        var rowsPromise = BeccaContent.legacyRows('products');
 
         var statusPromise = fetch('/.netlify/functions/get-shop-status')
             .then(function (res) { return res.ok ? res.json() : null; })
             .catch(function () { return null; })
             .then(validShopStatus);
 
-        Promise.all([csvPromise, statusPromise])
+        Promise.all([rowsPromise, statusPromise])
             .then(function (results) {
-                var text = results[0];
                 var status = results[1];
 
-                var allRows = parseCSV(text);
+                var allRows = results[0].filter(function (r) { return r.name; });
                 document.getElementById('shopSpinner').style.display = 'none';
                 if (!allRows.length) {
                     document.getElementById('shopError').style.display = 'block';

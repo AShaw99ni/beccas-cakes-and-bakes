@@ -2,44 +2,15 @@ const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const nodemailer = require('nodemailer');
 const { getStore } = require('@netlify/blobs');
 
-const PRODUCTS_CSV_URL = process.env.PRODUCTS_CSV_URL;
+const { getProductMaps } = require('../lib/content');
 
-function parseCSVRow(line) {
-    const result = [];
-    let cur = '', inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-        const ch = line[i];
-        if (ch === '"') {
-            if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
-            else inQuotes = !inQuotes;
-        } else if (ch === ',' && !inQuotes) {
-            result.push(cur); cur = '';
-        } else { cur += ch; }
-    }
-    result.push(cur);
-    return result;
-}
-
+// Stock limits by product name. Never throws: if content can't be loaded, the order
+// still gets recorded and emailed; it just can't be checked against max_qty.
 async function fetchMaxQtyMap() {
     try {
-        const res = await fetch(PRODUCTS_CSV_URL);
-        if (!res.ok) return {};
-        const text = await res.text();
-        const lines = text.trim().split('\n');
-        if (lines.length < 2) return {};
-        const headers = parseCSVRow(lines[0]).map(h => h.trim());
-        const nameIdx = headers.indexOf('name');
-        const maxQtyIdx = headers.indexOf('max_qty');
-        if (nameIdx === -1 || maxQtyIdx === -1) return {};
-        const map = {};
-        for (let i = 1; i < lines.length; i++) {
-            const vals = parseCSVRow(lines[i]);
-            const name = (vals[nameIdx] || '').trim();
-            const raw = (vals[maxQtyIdx] || '').trim();
-            if (name) map[name] = raw === '' ? null : parseInt(raw, 10);
-        }
-        return map;
-    } catch {
+        return (await getProductMaps()).maxQtyMap;
+    } catch (err) {
+        console.error('Could not load stock limits:', err);
         return {};
     }
 }
